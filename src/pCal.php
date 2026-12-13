@@ -1,11 +1,18 @@
 <?php
 namespace AppZz\Http;
+use DateTime;
+use DateTimeImmutable;
 use AppZz\Http\CurlClient;
 use AppZz\Helpers\Arr;
 use DiDom\Document as DomDoc;
-use Eluceo\iCal\Component\Event;
-use Eluceo\iCal\Component\Calendar;
-use DateTime;
+
+/** Ебушки-воробушки */
+use Eluceo\iCal\Domain\Entity\Calendar;
+use Eluceo\iCal\Domain\ValueObject\SingleDay;
+use Eluceo\iCal\Domain\ValueObject\MultiDay;
+use Eluceo\iCal\Domain\ValueObject\Date as elDate;
+use Eluceo\iCal\Domain\Entity\Event;
+use Eluceo\iCal\Presentation\Factory\CalendarFactory;
 
 /**
  * Производственный календарь
@@ -23,6 +30,7 @@ class pCal {
 	private $_events;
 	private $_output;
 	private $_prodid;
+	private $_all_events;
 
 	private $_months = [
 		1  => 'Января',
@@ -53,9 +61,7 @@ class pCal {
 		$this->_prodid = 'pCal-' . $this->_year;
 		$this->_url    = sprintf (pCal::CALENDAR_URL, $this->_year);
 
-		//$content = $this->_get_content();
-		//file_put_contents(DOCROOT.'/application/cache/out.html', $content);
-		$content = file_get_contents (DOCROOT.'/application/cache/out.html');
+		$content = $this->_get_content();
 
 		if ($content) {
 			$this->_hash = sha1 ($content);
@@ -76,31 +82,42 @@ class pCal {
 
 	public function create ()
 	{
-		$vCalendar = new Calendar ($this->_prodid);
+		$ical = new Calendar ();
 
 		foreach ($this->_events as $event) {
-			$date = Arr::get($event, 'date');
 			$description = Arr::get($event, 'description');
 			$title = Arr::get($event, 'title');
+			$start = Arr::get($event, 'start');
+			$end = Arr::get($event, 'end');
 
-			if ( ! $title OR ! $date) {
+			if ( ! $title OR ! $start OR ! $end) {
 				continue;
 			}
 
-			$vEvent = new Event ();
-			$vEvent->setDtStart(new DateTime($date));
-			$vEvent->setDtEnd(new DateTime($date));
-			$vEvent->setNoTime(true);
-			$vEvent->setSummary($title);
+			$event = new Event();
 
-			if ( ! empty ($description)) {
-				$vEvent->setDescription($description);
+			if ($start == $end) {
+				$first_day = new elDate(DateTimeImmutable::createFromFormat('Y-m-d', $start));
+				$occurrence = new SingleDay($first_day);
+			} else {
+				$first_day = new elDate(DateTimeImmutable::createFromFormat('Y-m-d', $start));
+				$last_day = new elDate(DateTimeImmutable::createFromFormat('Y-m-d', $end));
+				$occurrence = new MultiDay($first_day, $last_day);
 			}
 
-			$vCalendar->addComponent($vEvent);
+			$event->setOccurrence($occurrence);
+			$event->setSummary($title);
+
+			if ( ! empty ($description)) {
+				$event->setDescription($description);
+			}
+
+			$ical->addEvent ($event);
 		}
 
-		return $vCalendar->render();
+		$componentFactory = new CalendarFactory();
+
+		return $componentFactory->createCalendar($ical);
 	}
 
 	public function save ($file = FALSE)
@@ -130,25 +147,10 @@ class pCal {
 
 		$diff1 = array_diff_key($main, $long);
 		$diff2 = array_diff_key($calend, $long);
-		$full  = array_merge ($long, $diff1, $diff2, $main);
-		$this->_events = [];
-
-		foreach ($full as $k=>$v) {
-			$description = Arr::get ($calend, $k, '');
-
-			if ($description == $v) {
-				$description = '';
-			}
-
-			$this->_events[] = [
-				'date'        =>$k,
-				'title'       =>$v,
-				'description' =>$description
-			];
-		}
+		$this->_events = array_merge ($long, $diff1, $diff2, $main);
 
 		usort ($this->_events, function ($b, $a) {
-			return intval(strtotime ($b['date']) > strtotime($a['date']));
+			return intval(strtotime ($b['start']) > strtotime($a['start']));
 		});
 
 		return $this->_events;
@@ -207,19 +209,12 @@ class pCal {
 		$m1 = (int) date ('n', strtotime($start));
 		$m2 = (int) date ('n', strtotime($end));
 
+		//Костыль для НГ
 		if (($m1 === 12) AND ($m2 === 1)) {
-			$end = date ('Y-m-d', strtotime($end . ' +1 year'));
+			$start = date ('Y-m-d', strtotime($start . ' -1 year'));
 		}
 
-		$current = $start;
-		$dates = [$current];
-
-		while (strtotime($current) < strtotime ($end)) {
-			$current = date ('Y-m-d', strtotime ($current . ' +1 day'));
-			$dates[] = $current;
-		}
-
-		return $dates;
+		return [$start, $end];
 	}
 
 	private function _format_date ($text)
@@ -270,7 +265,14 @@ class pCal {
 					continue;
 				}
 
-				$events[$date] = $event_title;
+				if (preg_match('#(.*)\s\((.*)\)#iu', $event_title, $parts)) {
+					$description = $parts[2];
+					$event_title = $parts[1];
+				} else {
+					$description = '';
+				}
+
+				$events[$date] = ['title' => $event_title, 'start'=>$date, 'end'=>$date, 'description'=>$description];
 			}
 		}
 
@@ -283,21 +285,27 @@ class pCal {
 		$elms = $this->_dom->find('div.col-8 table.table-condensed td.danger');
 
 		if (empty($elms)) {
-			echo 'Danger1!!!';
 			return false;
 		}
 
 		foreach ($elms as $elm) {
-			$date = $elm->text();
-			$date = html_entity_decode($date);
-			$title = $elm->nextSibling()->text();
+			$date = html_entity_decode($elm->text());
+			$title = $elm->parent()->find('td');
+
+			if (isset ($title[1])) {
+				$title = $title[1]->text();
+			} else {
+				$title = '';
+			}
+
+			$this->_all_events['main'][] = ['title'=>$title, 'date'=>$date];
 			$date = $this->_detect_date($date);
 
 			if ( ! $date) {
 				continue;
 			}
 
-			$events[$date] = $title;
+			$events[$date] = ['title'=>$title, 'start'=>$date, 'end'=>$date];
 		}
 
 		return $events;
@@ -306,24 +314,32 @@ class pCal {
 	public function _parse_long_events ()
 	{
 		$events = [];
-		$elms = $this->_dom->find('div.col-10 table.table-condensed td');
+		$elms = $this->_dom->find('div.col-10 table.table-condensed td.text-center');
 
 		if (empty($elms)) {
-			echo '!!!Danger2!!!';
 			return false;
 		}
 
 		foreach ($elms as $elm) {
-			$date = $elm->text();
-			$date = html_entity_decode($date);
-			$dates = $this->_detect_date_span($date);
+
+			$elm0 = $elm->parent()->find('td');
+			$date = $title = '';
+			$dates = [];
+
+			if (isset($elm0[0])) {
+				$date = $elm0[0]->text();
+			}
+
+			if (isset($elm0[2])) {
+				$title = $elm0[2]->text();
+			}
+
+			if ($date) {
+				$dates = $this->_detect_date_span($date);
+			}
 
 			if ($dates) {
-				$title = $elm->nextSibling()->nextSibling()->text();
-
-				foreach ($dates as $date) {
-					$events[$date] = $title;
-				}
+				$events[$dates[0]] = ['title'=>$title . ' (длинные)', 'start'=>$dates[0], 'end'=>$dates[1]];
 			}
 		}
 
