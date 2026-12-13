@@ -16,10 +16,10 @@
         }
     ],
     "require": {
-        "php": ">=7.0",
+        "php": ">=8.0",
         "appzz/arr": "1.*",
         "appzz/curl-client": "3.*",
-        "eluceo/ical": "0.15.*",
+        "eluceo/ical": ">=2.16",
         "appzz/html-dom-parser": "^1.8"
     },
     "autoload": {

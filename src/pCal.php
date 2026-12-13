@@ -2,7 +2,7 @@
 namespace AppZz\Http;
 use AppZz\Http\CurlClient;
 use AppZz\Helpers\Arr;
-use AppZz\Helpers\HtmlDomParser;
+use DiDom\Document as DomDoc;
 use Eluceo\iCal\Component\Event;
 use Eluceo\iCal\Component\Calendar;
 use DateTime;
@@ -53,11 +53,13 @@ class pCal {
 		$this->_prodid = 'pCal-' . $this->_year;
 		$this->_url    = sprintf (pCal::CALENDAR_URL, $this->_year);
 
-		$content = $this->_get_content();
+		//$content = $this->_get_content();
+		//file_put_contents(DOCROOT.'/application/cache/out.html', $content);
+		$content = file_get_contents (DOCROOT.'/application/cache/out.html');
 
 		if ($content) {
 			$this->_hash = sha1 ($content);
-			$this->_dom  = HtmlDomParser::str_get_html($content);
+			$this->_dom  = new DomDoc ($content);
 			$this->_get_events();
 		}
 	}
@@ -146,7 +148,7 @@ class pCal {
 		}
 
 		usort ($this->_events, function ($b, $a) {
-			return (strtotime ($b['date']) > strtotime($a['date']));
+			return intval(strtotime ($b['date']) > strtotime($a['date']));
 		});
 
 		return $this->_events;
@@ -243,7 +245,11 @@ class pCal {
 	public function _parse_calendar ()
 	{
 		$events = [];
-		$elms = $this->_dom->find('div.col-6 table.table td.tt-hd');
+		$elms = $this->_dom->find('div.col-12 table.table td.tt-hd');
+
+		if (empty($elms)) {
+			return false;
+		}
 
 		foreach ($elms as $elm) {
 			$title = $elm->getAttribute('title');
@@ -276,10 +282,15 @@ class pCal {
 		$events = [];
 		$elms = $this->_dom->find('div.col-8 table.table-condensed td.danger');
 
+		if (empty($elms)) {
+			echo 'Danger1!!!';
+			return false;
+		}
+
 		foreach ($elms as $elm) {
-			$date = $elm->plaintext;
+			$date = $elm->text();
 			$date = html_entity_decode($date);
-			$title = $elm->next_sibling()->plaintext;
+			$title = $elm->nextSibling()->text();
 			$date = $this->_detect_date($date);
 
 			if ( ! $date) {
@@ -297,13 +308,18 @@ class pCal {
 		$events = [];
 		$elms = $this->_dom->find('div.col-10 table.table-condensed td');
 
+		if (empty($elms)) {
+			echo '!!!Danger2!!!';
+			return false;
+		}
+
 		foreach ($elms as $elm) {
-			$date = $elm->plaintext;
+			$date = $elm->text();
 			$date = html_entity_decode($date);
 			$dates = $this->_detect_date_span($date);
 
 			if ($dates) {
-				$title = $elm->next_sibling()->next_sibling()->plaintext;
+				$title = $elm->nextSibling()->nextSibling()->text();
 
 				foreach ($dates as $date) {
 					$events[$date] = $title;
