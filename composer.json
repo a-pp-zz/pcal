@@ -20,7 +20,7 @@
         "appzz/arr": "1.*",
         "appzz/curl-client": "3.*",
         "eluceo/ical": ">=2.16",
-        "appzz/html-dom-parser": "^1.8"
+        "imangazaliev/didom": "2.*"
     },
     "autoload": {
         "psr-4": {"AppZz\\Http\\": "src/"}
